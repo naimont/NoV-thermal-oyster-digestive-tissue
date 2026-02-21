@@ -2,9 +2,7 @@
 
 This depository contains collected data and statistical analyses associated with the study on the persistence of enteric pathogens in preharvest agricultural water. This work is licensed under the [Creative Commons CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15609797.svg)](https://doi.org/10.5281/zenodo.15609797)
-
-([https://doi.org/10.5281/zenodo.15374156](https://doi.org/10.5281/zenodo.15609797)) [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15609797.svg)](https://doi.org/10.5281/zenodo.15609797) [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 ### 📁 Code and Output
 

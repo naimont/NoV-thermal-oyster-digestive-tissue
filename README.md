@@ -29,15 +29,12 @@ This depository contains collected data and statistical analyses associated with
 |`avg_sample`|Numerical|Average value
 |`se_sample`|Numerical|Standard error value
 
-
 ## 🧾 Categorical Variables Levels
 |Category  | Levels        | Description        | Unit|
 |----  |-----------|--------------------|-----|
-|`assay`|`plate`|Total plate count| log<sub>10</sub> Colony-Forming Units (CFU)/ml|
-||`tcid50`|50% Tissue Culture Infectious Dose (TCID<sub>50</sub>)| log<sub>10</sub> TCID<sub>50</sub>/ml|
+|`matrix`|`dd`|oysters digestive diverticula/tissue|-|
+|`assay`|`pfu`|Plaque assay| log<sub>10</sub> Plaque-forming units (PFU)/ml|
 ||`pcr`|RNase RT-qPCR| log<sub>10</sub> Genome Copies (GC)/ml|
-|`matrix`|`ag3`|Preharvest agricultural water, served as treatment|-|
-||`pbdw`|Phosphate Buffer Dilution Water (PBDW), served as control|-|
-|`microbe`|`ec`|Enteric bacteria: _Escherichia coli_ TVS 353|-|
-||`nv`|Enteric virus: Human norovirus GII (HuNoV GII)|-|
-||`tv`|Enteric virus: Tulane virus (a surrogate for human norovirus)|-|
+|`target`|`nv`|Enteric virus: Human norovirus GII (HuNoV GII)|-|
+||`tv`|Enteric virus: Tulane virus, used as a surrogate for human norovirus|-|
+|`target_temp`|`50` to `60` |Internal tareget temperature of samples|ºC|

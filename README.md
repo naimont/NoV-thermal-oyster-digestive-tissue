@@ -6,15 +6,14 @@ This depository contains collected data and statistical analyses associated with
 
 ### 📁 Code and Output
 
-- `Obj1_modeling_NM110725.pdf`: Rendered R scripts and statistical outputs supporting this research.
+- `NoV-thermal-oyster-digestive-tissue.pdf`: Rendered R scripts and statistical outputs supporting this research.
 
 ## 📊 Data Files
 
-- `obj1_dat.RDS`: Microbial counts collected from the experiments.
-- `obj1_ph.RDS`: Agricultural water pH measured at each sampling interval.
-- `87205_2021_1_1_2024`: Average daily weather data.
+- `df_comeup.RDS`: Heat-temperature profiles for PBS and oysters disgestive diverticula (DD).
+- `df_dyn_ed`: Virus challenege study data.
 
-All the files are archived on Zenodo: [https://doi.org/10.5281/zenodo.15374156](https://doi.org/10.5281/zenodo.15374156).
+All the files are archived on Zenodo: [https://doi.org/10.5281/zenodo.15609797](https://doi.org/10.5281/zenodo.15609797).
 
 ### 📊 Data Structure
 

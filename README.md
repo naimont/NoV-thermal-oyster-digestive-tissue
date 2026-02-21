@@ -45,8 +45,8 @@ This repository contains the data, statistical analyses, and modeling workflows 
 |----|-----------|------------|----
 |`matrix`|`dd`|Oyster digestive diverticula|-|
 ||`pbs`|Phosphate-buffered saline (PBS)|-|
-|`assay`|`pfu`|Plaque assay| log<sub>10</sub> Plaque-Forming Units (PFU)/g of Oyster digestive diverticula|
-||`pcr`|RNase RT-qPCR| log<sub>10</sub> Genome Copies (GC)/g|
+|`assay`|`pfu`|Plaque assay| log<sub>10</sub> Plaque-Forming Units (PFU) per gram for oystr tissues and per ml for PBS|
+||`pcr`|RNase RT-qPCR| log<sub>10</sub> Genome Copies (GC) per gram for oystr tissues and per ml for PBS|
 |`target`|`nv`|Enteric virus: Human norovirus GII (HuNoV GII)|-|
 ||`tv`|Enteric virus: Tulane virus, used as a cultivable surrogate virus for human norovirus|-|
 |`target_temp`|`50` to `60` |Internal target temperature of samples|ºC|

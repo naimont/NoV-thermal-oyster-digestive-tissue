@@ -11,12 +11,13 @@ This depository contains collected data and statistical analyses associated with
 ## 📊 Data Files
 
 - `df_comeup.RDS`: Heat-temperature profiles for each matrix.
+- `df_comeup_avg.RDS`: Heat-temperature profiles for each matrix (averaged values).
 - `df_dyn_ed.RDS`: Virus challenege study data.
 
 ### 📊 Data Structure
 
-| Column Name        | Type        | Description 
-|--------------------|-------------|-------------
+| Column Name|Type|Description 
+|------------|----|-----------
 |`rep`|Numerical|replicates|
 |`matrix`|Categorical|Microbe-suspended matrix to be studied
 |`assay`| Categorical|Microbial detection technique
@@ -30,10 +31,11 @@ This depository contains collected data and statistical analyses associated with
 |`se_sample`|Numerical|Standard error value
 
 ## 🧾 Categorical Variables Levels
-|Category  | Levels        | Description        | Unit|
-|----  |-----------|--------------------|-----|
-|`matrix`|`dd`|oysters digestive diverticula/tissue|-|
-|`assay`|`pfu`|Plaque assay| log<sub>10</sub> Plaque-forming units (PFU)/ml|
+|Category|Levels| Description| Unit
+|----|-----------|------------|----
+|`matrix`|`dd`|Oysters digestive diverticula/tissue|-|
+||`PBS`|Phosphate-buffered saline|-|
+|`assay`|`pfu`|Plaque assay| log<sub>10</sub> Plaque-Forming Units (PFU)/g of oysters digestive diverticula/tissue|
 ||`pcr`|RNase RT-qPCR| log<sub>10</sub> Genome Copies (GC)/ml|
 |`target`|`nv`|Enteric virus: Human norovirus GII (HuNoV GII)|-|
 ||`tv`|Enteric virus: Tulane virus, used as a surrogate for human norovirus|-|

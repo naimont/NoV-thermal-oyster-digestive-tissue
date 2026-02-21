@@ -10,31 +10,25 @@ This depository contains collected data and statistical analyses associated with
 
 ## 📊 Data Files
 
-- `df_comeup.RDS`: Heat-temperature profiles for PBS and oysters disgestive diverticula (DD).
-- `df_dyn_ed`: Virus challenege study data.
-
-All the files are archived on Zenodo: [https://doi.org/10.5281/zenodo.15609797](https://doi.org/10.5281/zenodo.15609797).
+- `df_comeup.RDS`: Heat-temperature profiles for each matrix.
+- `df_dyn_ed.RDS`: Virus challenege study data.
 
 ### 📊 Data Structure
 
-| Column Name        | Type        | Description |
-|--------------------|-------------|-------------|
-|`day`|Numerical|Sampling intervals in days
-|`assay`|Categorical|The assays used for the quantification of each microbial target|
-|`matrix`|Categorical|Microbe-suspended matrix to be studied|
-|`microbe`|Categorical|Microbial groups|
-|`pH`|Numerical|pH of water samples
-|`replicate`|Numerical|Number of each biological replicate|
-|`survival`|Numerical|Microbial survival
-|`temp`|Categorical|Temperature at which the water samples were incubated (set to 12ºC)|
-|`week`|Numerical|Sampling intervals in weeks|
-|`week_fac`|Categorical|Sampling intervals in weeks|
-|`MONTH`|Numerical|Month|
-|`YEAR`|Numerical|Year|
-|`meanTemp`|Numerical|Average daily temperature (ºF)|
-|`mean_Temp_c`|Numerical|Average daily temperature (ºC)|
-|`sd`|Numerical|Standard deviation|
-|`se`|Numerical|Standard error|
+| Column Name        | Type        | Description 
+|--------------------|-------------|-------------
+|`rep`|Numerical|replicates|
+|`matrix`|Categorical|Microbe-suspended matrix to be studied
+|`assay`| Categorical|Microbial detection technique
+|`target`|Character|Microbial groups
+|`target_temp`|Numerical|Internal tareget temperature of samples
+|`time`|Numerical|Heat treatment contact times
+|`temperature` or `target_temp`|Numerical|Dynamic temperature
+|`longN`|Numerical|Number of residual virus particles with or without heat treatment in log<sub>10</sub> form
+|`N`|Numerical|Number of residual virus particles with or without heat treatment
+|`avg_sample`|Numerical|Average value
+|`se_sample`|Numerical|Standard error value
+
 
 ## 🧾 Categorical Variables Levels
 |Category  | Levels        | Description        | Unit|

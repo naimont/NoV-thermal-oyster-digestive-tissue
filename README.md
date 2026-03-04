@@ -5,7 +5,7 @@ This repository contains the data, statistical analyses, and modeling workflows 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 ## 📁 Zenodo repository
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.15609797.svg)](https://doi.org/10.5281/zenodo.15609797) 
+[![DOI](https://doi.org/10.5281/zenodo.15609797)](https://doi.org/10.5281/zenodo.15609797) 
 
 ## 📁 Related publication
 - Manuscript currently under peer review.

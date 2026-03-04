@@ -1,0 +1,3357 @@
+---
+title: "Thermal Inactivation of Norovirus in Oysters Digestive Tissues"
+author: Samantha Dicker et. al
+date: last-modified
+format:
+  docx:
+    toc: true
+    number-sections: true
+    reference-doc: Quarto_temp_NM.docx
+    fig-width: 7
+    fig-height: 7
+    highlight-style: github
+    code-wrap: true
+editor: visual
+#bibliography: references.bib
+---
+
+# Global environment
+
+```{r global_environ}
+#| message: FALSE
+
+# Set Seed
+set.seed(7938) # random number was picked from  https://www.random.org and was aplied to each modeling/simulation chunk.
+
+# Limit the number of significant digits to 3
+options(digits = 3)
+
+# Packages
+## Data Entry and Manipulation
+library(tidyverse)
+library(here)
+
+## Fitting models
+library(bioinactivation)
+library(FME) # for perfoming global fit on dynamic data
+library(cowplot)
+
+## Data Visualization
+library(ggpubr) # create graphs and combine ggplot figures
+
+library(sessioninfo)
+
+# update.packages(ask = FALSE)
+
+knitr::opts_chunk$set(error = TRUE, warning = FALSE, message = FALSE)
+```
+
+```{r session_info}
+## Session Info
+sessioninfo::session_info (pkgs = c("attached"))
+```
+
+# Data entry
+
+```{r data_cleanup}
+#| eval: FALSE
+#| echo: FALSE
+
+## Dynamic Inactivation Data Import
+df_dyn <- readRDS(here ("Obj2", "Data", "df_dyn.RDS"))
+
+df_dyn %>% # Calculating N viruses from logN
+  mutate(N = 10^logN,
+    matrix = as.factor(matrix),
+    assay = as.factor(assay),
+    target_temp = as.numeric(target_temp),
+    temperature = as.numeric(temperature)) %>%
+      as.data.frame() %>%
+  saveRDS (here("Obj2", "Data", "df_dyn_ed.RDS"))
+
+## Temperature Profiles for Each Matrix 
+df_comeup <- readRDS(here ("Obj2", "Data", "df_comeup.rds"))
+
+df_comeup %>%
+  mutate(target_temp = as.factor(target_temp)) %>% 
+  group_by(matrix, target_temp, time) %>%
+  summarize(
+    avg_sample = mean(sample_temp), ## Calculate avg sample temp at each time point
+    se_sample = sd(sample_temp) / sqrt(n()),
+    .groups = "drop"
+    ) %>%
+  as.data.frame() %>%
+  saveRDS (here("Obj2", "Data", "df_comeup_ave.RDS"))
+
+```
+
+```{r data_entry}
+
+df_dyn <- readRDS (here("Obj2", "Data", "df_dyn_ed.RDS"))
+
+## 2. Limit of Detection for Assays
+df_lod <- data.frame(
+  matrix_assay = as.factor(c(
+    'pbs_tvpfu', 'pbs_tvpcr', 'dd_tvpfu', 'dd_tvpcr', 'dd_nvpcr')
+    ),
+  lod = c(1.35, 4.42, 0.250, 4.32, 2.691)
+)
+
+df_comeup <- readRDS (here("Obj2", "Data", "df_comeup.RDS"))
+
+df_comeup_avg <- readRDS (here("Obj2", "Data", "df_comeup_ave.RDS"))
+
+
+## Structure Checks for Data frames
+str(df_dyn)
+str(df_comeup)
+str(df_comeup_avg)
+```
+
+# Data structure
+
++-----------------+-------------------------------------------------------+-----------------------------+
+| Variable        | Description                                           | Levels                      |
++=================+=======================================================+=============================+
+| **rep**         | Number of replicate                                   |                             |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **matrix**      | Matrix/substance the microbe was heat treated         | PBS (pbs),\                 |
+|                 |                                                       | Digestive diverticulum (dd) |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **assay**       | Method of enumerating number of inactivated viruses   | Plaque assay (pfu),\        |
+|                 |                                                       | RT-qPCR (pcr)               |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **target**      | Virus being quantified with assay                     | Tulane virus (tv),\         |
+|                 |                                                       | Norovirus (nv)              |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **target_temp** | Desired internal temperature at end of heat treatment | (deg C)                     |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **time**        | Time of heat treatment; when sample collected         | (min)                       |
++-----------------+-------------------------------------------------------+-----------------------------+
+| **temperature** | Internal temperature of sample at the sampling time   | (deg C)                     |
++-----------------+-------------------------------------------------------+-----------------------------+
+
+## **Initial visualizations of microbial inactivation**
+
+```{r initial_vis}
+
+ggplot(data = readRDS (here("Obj2", "Data", "df_dyn_ed.RDS")) %>% filter(matrix == "pbs"),
+       aes(x = time, y = logN)) +
+  geom_point() +
+  facet_grid(assay ~ target_temp,
+             scales = "free_x",
+             switch = "y"
+             )
+
+readRDS (here("Obj2", "Data", "df_dyn_ed.RDS")) %>%
+  filter(matrix == "dd") %>%
+  mutate(
+    row_group = case_when(
+      assay == "pfu" & target == "tv" ~ "pfu tv",
+      assay == "pcr" & target == "tv" ~ "pcr tv",
+      assay == "pcr" & target == "nv" ~ "pcr nv"
+    ),
+    row_group = factor(row_group, levels = c("pfu tv", "pcr tv", "pcr nv"))
+  ) %>%
+  ggplot(aes(x = time, y = logN)) +
+  geom_point() +
+  facet_grid(row_group ~ target_temp, 
+             scales = "free_x", 
+             switch = "y"
+             )
+```
+
+# **Temperature Profiles**
+
+## PBS
+
+```{r tim_temp_pbs}
+
+#PBS 
+t0_data <- readRDS (here("Obj2", "Data", "df_comeup.RDS")) %>% ## Precalculate the mean and SE at time 0 (PBS)
+  filter(matrix == "pbs", time == 0) %>%
+  pull(sample_temp)
+
+t0_mean <- mean(t0_data)
+t0_se <- sd(t0_data) / sqrt(length(t0_data))
+
+p_pbs <- readRDS (here("Obj2", "Data", "df_comeup.RDS")) %>%
+  filter(matrix == "pbs") %>%
+  mutate(target_temp = as.factor(target_temp)) %>%
+  group_by(time, target_temp) %>%
+  mutate(
+    avg_sample = mean(sample_temp), ## Calculate avg sample temp at each time point
+    se_sample = sd(sample_temp) / sqrt(n())
+    ) %>%
+  ungroup() %>%
+  mutate(
+    avg_sample = ifelse(time == 0, t0_mean, avg_sample),
+    se_sample = ifelse(time == 0, t0_se, se_sample)
+  ) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = time, y = avg_sample, 
+             color = target_temp, 
+             shape = target_temp, 
+             linetype = target_temp,
+             group = target_temp)
+         ) +
+  geom_line(linewidth = 0.7) +
+  geom_errorbar(aes(ymin = avg_sample - se_sample,
+                    ymax = avg_sample + se_sample),
+                width = 0.15,
+                linewidth = 0.5,
+                color = "black") +
+  geom_point(size = 2) +
+  labs(y = bquote(Temperature~(degree*C)),
+       x = "Time (min)",
+       color = bquote(Temperature~(degree*C)),
+       shape = bquote(Temperature~(degree*C)),
+       linetype = bquote(Temperature~(degree*C)))  +
+  scale_color_manual(values = c(
+    "50" = "tomato1",
+    "55" = "green4",
+    "60" = "dodgerblue3")
+  ) +
+  scale_shape_manual(
+    values = c("50" = 15, "55" = 17, "60" = 18)
+    ) +
+  scale_linetype_manual(
+    values = c("50" = "solid", "55" = "dashed", "60" = "longdash")
+    ) +
+    scale_x_continuous(limits = c(-0.1, 4.1),
+               breaks = seq(0, 4, by = 1)
+               ) +
+    scale_y_continuous(limits = c(20, 70),
+                     breaks = seq(20, 70, by = 10)
+                     ) +
+  scale_y_continuous(
+  limits = c(0, 70),
+  breaks = seq(0, 70, by = 10)) + 
+    theme_classic() +
+    theme(legend.position = "bottom",
+      legend.justification = "center",
+      legend.margin = margin(t = 0, r = 0, b = 0, l = 0),
+      legend.box.margin = margin(t = -8, r = 0, b = 0, l = 0),
+      legend.title = element_text(size = 9),
+      legend.text = element_text(size = 9),
+      #legend.key.height = unit(0.7, "cm"),
+      # legend.key.width = unit(0.1, "cm"),
+      axis.title = element_text(size = 12),
+      axis.title.x = element_text(size = 12),
+      axis.text.x  = element_text(size = 12),
+      axis.text.y = element_text(size = 12),
+      axis.text = element_text(size = 12),
+      panel.background = element_rect(fill = "transparent", color = NA),
+      plot.background = element_rect(fill = "transparent", color = NA),
+      legend.background = element_rect(fill = "transparent", color = NA),
+      legend.box.background = element_rect(fill = "transparent", color = NA))
+
+#ggsave(file = here("Obj2", "Results", "Fig_1_ComeUp_PBS_plot.tiff"), plot = p_pbs, width = 4, height = 3, units = "in", dpi = 400)
+
+```
+
+## DD
+
+```{r time_temp_dd}
+
+# DD
+t0_data <- readRDS (here("Obj2", "Data", "df_comeup.RDS")) %>% ## Precalculate the mean and SE at time 0 (DD)
+  filter(matrix == "dd", time == 0) %>%
+  pull(sample_temp)
+
+t0_mean <- mean(t0_data)
+t0_se <- sd(t0_data) / sqrt(length(t0_data))
+
+p_o <- readRDS (here("Obj2", "Data", "df_comeup.RDS")) %>%
+  filter(matrix == "dd") %>%
+  mutate(target_temp = as.factor(target_temp)) %>% 
+  group_by(time, target_temp) %>%
+  mutate(
+    avg_sample = mean(sample_temp), ## Calculate avg sample temp at each time point
+    se_sample = sd(sample_temp) / sqrt(n())
+    ) %>%
+  ungroup() %>%
+  mutate(
+    avg_sample = ifelse(time == 0, t0_mean, avg_sample),
+    se_sample = ifelse(time == 0, t0_se, se_sample)
+  ) %>%
+  as.data.frame() %>%
+  ggplot(aes(x = time, y = avg_sample, 
+             color = target_temp, 
+             shape = target_temp, 
+             linetype = target_temp,
+             group = target_temp)
+) +
+  geom_errorbar(aes(ymin = avg_sample - se_sample,
+                    ymax = avg_sample + se_sample),
+                width = 0.15,
+                linewidth = 0.5,
+                color = "black") +
+    geom_line(linewidth = 0.5) +
+  geom_point(size = 1.5) +
+  labs(y = bquote(Temperature~(degree*C)),
+       x = "Time (min)",
+       color = bquote(Temperature~(degree*C)),
+       shape = bquote(Temperature~(degree*C)),
+       linetype = bquote(Temperature~(degree*C))) +
+  scale_color_manual(values = c(
+    "50" = "tomato1",
+    "55" = "green4",
+    "60" = "dodgerblue3",
+    "63" = "thistle4")
+  ) +
+  scale_shape_manual(
+    values = c("50" = 15, "55" = 17, "60" = 18, "63" = 19)
+    ) +
+  scale_linetype_manual(
+    values = c("50" = "solid", "55" = "dashed", "60" = "dotted",
+    "63" = "longdash")) +
+  scale_x_continuous(limits = c(-.2, 10.2),
+               breaks = seq(0, 10, by = 2)) +
+  scale_y_continuous(limits = c(0, 70),
+                     breaks = seq(0, 70, by = 10)) +
+  theme_classic() +
+  theme(legend.position = "bottom",
+        legend.justification = "center",
+        legend.margin = margin(t = 0, r = 0, b = 0, l = 0),
+        legend.box.margin = margin(t = -8, r = 0, b = 0, l = 0),
+        legend.title = element_blank(),
+        legend.text = element_text(size = 9),
+        legend.key.height = unit(0.7, "cm"),
+        legend.key.width = unit(0.1, "cm"),
+        axis.title = element_text(size = 12),
+        axis.title.x = element_text(size = 12),
+        axis.text.x  = element_text(size = 12),
+        axis.title.y = element_blank(),
+        axis.text.y = element_blank(),
+        panel.grid.minor = element_blank(),
+        panel.background = element_rect(fill = "transparent", color = NA),
+        plot.background = element_rect(fill = "transparent", color = NA),
+        legend.background = element_rect(fill = "transparent", color = NA),
+        legend.box.background = element_rect(fill = "transparent", color = NA))
+
+#ggsave(file = here("Obj2", "Results", "Fig_1_ComeUp_DD_plot.tiff"),plot = p_o,                    width = 4, height = 3, units = "in", dpi = 400)
+```
+
+## Combine temperature profile plots
+
+```{r temp_profile_plots}
+p_comb <- ggpubr::ggarrange(p_pbs, p_o, 
+                            ncol = 2,
+                            labels = c("A", "B"),
+                            label.x = c(0.25, 0.09),
+                            label.y = 0.98,
+                            font.label = list(size = 14, face = "bold"))
+
+p_comb
+
+ggsave(file = here("Obj2", "Results", "Fig_1_ComeUp_plots.tiff"),
+                   plot = p_comb,
+                   width = 6, height = 3, units = "in", dpi = 400)
+rm(p_pbs, p_o)
+```
+
+# Model functions
+
+## **Geeraerd**
+
+```{r ge_model}
+
+## Geeraerd -- Prepare model-specific paramters
+get_residuals <- function(p, this_data, known, times, this_temp) {
+  
+  all_pars <- as.list(c(p, known))
+  
+  ## Antilog parameters
+  
+  all_pars$N0 <- 10^all_pars$logN0
+  all_pars$logN0 <- NULL
+  all_pars$N_min <- 10^all_pars$logNmin
+  all_pars$logNmin <- NULL
+  
+  ## Predict model for this condition
+  
+  pred <- predict_inactivation("Geeraerd", 
+                               times,
+                               all_pars, 
+                               this_temp)$simulation %>%
+    as.data.frame()
+  
+  # Manually calculate the residuals
+  ## Select time and predicted logN from the model
+  pred_sub <- pred[, c("time", "logN")]
+
+  ## Observed data for this condition
+  obs <- this_data[, c("time", "logN")]
+  
+  ## Merge observed and predicted data by time and compute residuals manually
+  merged <- merge(
+    x = obs,
+    y = pred_sub,
+    by = "time",
+    all.x = TRUE,
+    suffixes = c("_obs", "_mod")
+  )
+
+  # residuals: model - observed
+  r <- merged$logN_mod - merged$logN_obs
+
+  r
+}
+
+get_all_residuals <- function(p, split_data, known, times_list) {
+  
+  # For each condition, compute residuals and add them up
+  res <- mapply(
+    FUN = function(dat, times) {
+    this_temp <- dat[, c("time", "temperature")]
+    
+    get_residuals(
+      p = p,
+      this_data = dat,
+      known = known,
+      times = times,
+      this_temp = this_temp
+    )
+  },
+  dat = split_data, times = times_list, SIMPLIFY = FALSE)
+  
+  ## Combine all residuals into one vector
+  r <- unlist(res, use.names = FALSE)
+  
+  ## Lazy likelihood
+  
+  sum(r^2)
+
+}
+
+global_fit <- function(d, guess, known, upper = Inf, lower = -Inf, niter = 5000) {
+  
+  ## IMPORTANT: bioinactivation adds a bit of tolerance (1e-5). Change data so data at t=0 are used
+  
+  d <- d %>%
+    mutate(time = ifelse(time < 2e-5, 2e-5, time))
+  
+  ## Pre-split data once by condition 
+  split_data <- split(d, d$cond)
+  
+  ## Precompute times once per condition
+    times_list <- lapply(
+    split_data, 
+    function(df) {
+      df$time %>% unique() %>% sort() %>% na.omit()
+    }
+  )
+  
+  ## Fit the model
+  
+  modMCMC(get_all_residuals,
+         guess,
+         split_data = split_data,
+         known = known,
+         times_list = times_list,
+         upper = upper,
+         lower = lower,
+         niter = niter
+         )
+  
+}
+```
+
+## **Bigelow, Mafart, and Metselaar**
+
+```{r big_maf_mets_models}
+
+get_residuals_other <- function(p, this_data, known, times, this_temp, model_name = "Bigelow") {
+  
+  all_pars <- as.list(c(p, known))
+  
+  ## Antilog parameters
+  
+  all_pars$N0 <- 10^all_pars$logN0
+  all_pars$logN0 <- NULL
+  
+  pred <- predict_inactivation(model_name, 
+                               times,
+                               all_pars, 
+                               this_temp)$simulation %>%
+    as.data.frame() 
+
+  # Predicted data for this condition
+  pred_sub <- pred[, c("time", "logN")]
+  
+  # Observed data for this condition
+  obs <- this_data[, c("time", "logN")]
+  
+  ## Merge observed and predicted data by time and compute residuals manually
+  merged <- merge(
+    x = obs,
+    y = pred_sub,
+    by = "time",
+    all.x = TRUE,
+    suffixes = c("_obs", "_mod")
+  )
+
+  # residuals: model - observed
+  r <- merged$logN_mod - merged$logN_obs
+
+  r
+
+}
+
+get_all_residuals_other <- function(p, split_data, known, times_list) {
+  
+  # For each condition, compute residuals and add them up
+  res <- mapply(
+    FUN = function(dat, times) {
+    this_temp <- dat[, c("time", "temperature")]
+    
+    get_residuals_other(
+      p = p,
+      this_data = dat,
+      known = known,
+      times = times,
+      this_temp = this_temp
+    )
+  },
+  dat = split_data, times = times_list, SIMPLIFY = FALSE)
+  
+  r <- unlist(res, use.names = FALSE)
+  
+  ## Lazy likelihood
+  
+  sum(r^2)
+
+}
+
+global_fit_other <- function(d, guess, known, upper = Inf, lower = -Inf, niter = 5000) {
+  
+  ## IMPORTANT: bioinactivation adds a bit of tolerance (1e-5). Change data so data at t=0 are used
+  
+  d <- d %>%
+    mutate(time = ifelse(time < 2e-5, 2e-5, time))
+  
+  ## Pre-split data once by condition 
+  
+  split_data <- split(d, d$cond)
+  
+  ## Precompute times once per condition
+
+  times_list <- lapply(
+    split_data, 
+    function(df) {
+      df$time %>% unique() %>% sort() %>% na.omit()
+    }
+  )
+
+  ## Fit the model
+  
+  modMCMC(get_all_residuals_other,
+         guess,
+         split_data = split_data,
+         known = known,
+         times_list = times_list,
+         upper = upper,
+         lower = lower,
+         niter = niter
+         )
+  
+}
+```
+
+## **Peleg model**
+
+```{r peleg_model}
+
+get_residuals_pe <- function(p, this_data, known, times, this_temp, model_name = "Peleg") {
+  
+  all_pars <- as.list(c(p, known))
+  
+  ## Antilog parameters
+  
+  all_pars$N0 <- 10^all_pars$logN0
+  all_pars$logN0 <- NULL
+  
+  pred <- predict_inactivation(model_name, 
+                               times,
+                               all_pars, 
+                               this_temp)$simulation %>%
+    as.data.frame() 
+  
+  # Predicted data for this condition
+  pred_sub <- pred[, c("time", "logN")]
+  
+  # Observed data for this condition
+  obs <- this_data[, c("time", "logN")]
+  
+  ## Merge observed and predicted data by time and compute residuals manually
+  merged <- merge(
+    x = obs,
+    y = pred_sub,
+    by = "time",
+    all.x = TRUE,
+    suffixes = c("_obs", "_mod")
+  )
+
+  # residuals: model - observed
+  r <- merged$logN_mod - merged$logN_obs
+
+  r
+
+}
+
+get_all_residuals_pe <- function(p, split_data, known, times_list) {
+  
+  # browser()
+  
+  # For each condition, compute residuals and add them up across all temps
+  res <- mapply(
+    FUN = function(dat, times) {
+    this_temp <- dat[, c("time", "temperature")]
+    get_residuals_pe(
+      p = p,
+      this_data = dat,
+      known = known,
+      times = times,
+      this_temp = this_temp
+    )
+  },
+  dat = split_data, times = times_list, SIMPLIFY = FALSE)
+  r <- unlist(res, use.names = FALSE)
+
+  ## Lazy likelihood
+  
+  sum(r^2)
+
+}
+
+
+global_fit_pe <- function(d, guess, known, upper = Inf, lower = -Inf, niter = 5000) {
+  
+  ## IMPORTANT: bioinactivation adds a bit of tolerance (1e-5). Change data so data at t=0 are used
+  
+  d <- d %>%
+    mutate(time = ifelse(time < 2e-5, 2e-5, time))
+  
+  ## Pre-split data once by condition 
+  split_data <- split(d, d$cond)
+  
+  ## Precompute times once per condition
+  
+  times_list <- lapply(
+    split_data, 
+    function(df) {
+      df$time %>% unique() %>% sort() %>% na.omit()
+    }
+  )
+
+  ## Fit the model
+  
+  modMCMC(get_all_residuals_pe,
+         guess,
+         split_data = split_data,
+         known = known,
+         times_list = times_list,
+         upper = upper,
+         lower = lower,
+         niter = niter
+         )
+  
+}
+```
+
+## Computing model residuals and goodness-of-fit
+
+```{r resid_gof_computation}
+
+compute_residuals <- function(data, model_name, bestpar, known_pars) {
+  
+  if ("logN0" %in% names(bestpar)) {
+    bestpar["N0"] <- 10^bestpar["logN0"]
+  }
+  if ("logNmin" %in% names(bestpar)) {
+    bestpar["N_min"] <- 10^bestpar["logNmin"]
+  }
+  
+  # Predictions at the observed time points for each condition
+  preds <- data %>%
+    split(.$cond) %>%
+    purrr::map_df(function(df) {
+      time_obs <- df$time
+      time_pred <- ifelse(df$time == 0, 2e-5, df$time)
+      sim <- predict_inactivation(
+        model_name,
+        time_pred,
+        c(bestpar, known_pars),
+        df
+      )$simulation
+      
+      data.frame(
+        cond = df$cond,
+        time = time_obs,
+        m = sim$logN
+      )
+    })
+  
+  # Join predictions back to the data and compute residuals
+  data %>%
+    left_join(preds, by = c("cond", "time")) %>%
+    mutate(res = logN - m)
+}
+
+# AIC / AICc / RMSE from residuals
+compute_fitstats <- function(residuals, k) {
+  r <- residuals$res
+  r <- r[!is.na(r)]
+  n <- length(r)
+  SSR <- sum(r^2)
+  
+  AIC <- n * log(SSR / n) + 2 * k
+  AICc <- AIC + (2 * k * (k + 1)) / (n - k - 1)
+  RMSE <- sqrt(mean(r^2))
+  
+  list(RMSE = RMSE, AIC = AIC, AICc = AICc)
+}
+```
+
+# PBS - Running Global Fit
+
+For PFU data only (PCR data did not show noticeable inactivation)
+
+## Filtering data
+
+```{r data_filtering}
+
+## Set Conditions
+d <- readRDS (here("Obj2", "Data", "df_dyn_ed.RDS")) %>%
+  filter(assay == "pfu") %>%  # choose the assay
+  filter(matrix == "pbs") %>%  # choose the media
+  mutate(cond = paste(assay, target_temp, matrix, sep = "-")) # define the condition
+
+## Average Temperature by Rep and Cond
+d %>%
+  mutate(cond = factor(cond)) %>%
+  group_by(cond, time) %>%
+  reframe(
+    temperature = mean(temperature, na.rm = TRUE),
+    logN = logN,
+    rep = rep
+    ) %>%
+  ungroup () %>%
+  saveRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+
+str (readRDS (here("Obj2", "Data", "d_pbs_pfu.RDS")))
+```
+
+```{r call_pbs_data}
+d_pbs_pfu <- readRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+```
+
+## Geeraerd - best fit
+
+```{r ge_glob_fit_pbs}
+
+#| warning: false
+
+model_name <- "Geeraerd"
+known_ge <- c(temp_ref = 57, C_c0 = 1e-3)
+guess_ge <- c(D_R = 5, z = 5, logN0 = 6, logNmin = 2)
+
+set.seed(7938)
+
+my_model_ge <- global_fit(d_pbs_pfu, guess_ge, known_ge, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, logN0 = 5, logNmin = 0),
+                       upper = c(D_R = 10, z = 15, logN0 = 7, logNmin = 3))
+
+plot(my_model_ge)
+
+summary(my_model_ge)
+
+apply(my_model_ge$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S1.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_ge)
+dev.off()
+```
+
+```{r ge_data_fit_pbs}
+
+#| warning: false
+
+fit_p_ge <- my_model_ge$bestpar
+fit_p_ge[["N0"]] <- 10^fit_p_ge[["logN0"]]
+fit_p_ge[["N_min"]] <- 10^fit_p_ge[["logNmin"]]
+
+plots_ge <- d_pbs_pfu %>%
+  split(.$cond) %>%
+  map(~ predict_inactivation(
+    "Geeraerd",
+    seq(0, max(.$time), length = 100),
+    c(fit_p_ge, known_ge),
+    .
+    )) %>%
+  map(~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_pbs_pfu %>% filter(cond == .y))
+  )
+
+plot_grid(plotlist = plots_ge)
+
+```
+
+```{r ge_ci_pbs}
+
+#| warning: false
+
+make_interv_ge <- function(m) {
+
+  p <- unlist(m)
+  p[["N_min"]] <- 10^p[["logNmin"]]
+  
+  d_pbs_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation(
+      "Geeraerd",
+      seq(0, max(.$time), length = 100),
+      c(p, known_ge),
+      .
+      )$simulation) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_ge <- my_model_ge$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(make_interv_ge) %>%
+  imap_dfr(~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN),
+            q2.5 = quantile(logN, 0.025),
+            q97.5 = quantile(logN, 0.975),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+
+```
+
+### Goodness-of-fit
+
+```{r gof_ge_pbs}
+
+#| warning: false
+
+df_resid_ge <- compute_residuals(
+  data = d_pbs_pfu,
+  model_name = "Geeraerd",
+  bestpar = my_model_ge$bestpar,
+  known_pars = known_ge
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_ge$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+## RMSE overall
+fitstats_ge <- compute_fitstats(df_resid_ge, k = length(my_model_ge$bestpar))
+rmse_ge <- fitstats_ge$RMSE
+aic_ge <- fitstats_ge$AIC
+aicc_ge <- fitstats_ge$AICc
+
+## Parameter uncertainty
+pars_samples_ge <- my_model_ge$pars
+
+pars_ci_ge <- apply(pars_samples_ge, 2, function(x)
+  quantile(x, probs = c(0.025, 0.975)))
+df_ci_ge <- as.data.frame(t(pars_ci_ge))
+colnames(df_ci_ge) <- c("2.5%", "97.5%")
+
+df_ci_ge$Best <- my_model_ge$bestpar[rownames(df_ci_ge)]
+df_ci_ge <- df_ci_ge[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_ge
+aic_ge
+aicc_ge
+df_ci_ge
+```
+
+## Plots - PBS
+
+### PFU plots
+
+```{r pfu_plot_pbs}
+
+temp_scaled_pfu <- df_comeup_avg %>% # Scaling temperature
+  filter(matrix == "pbs") %>%
+  mutate(scal_sample = (avg_sample - 20) / (60 - 20) * (6 - 0) + 0)
+
+pfu_theme <- list(  # setting up a theme
+  geom_hline(data = df_lod, 
+             aes(yintercept = lod[1]), 
+                   linetype = "dotted", linewidth = .6,
+                   color = "gray50"),
+  geom_ribbon(aes(x = time, 
+                  ymin = q2.5,
+                  ymax = q97.5),
+              alpha = .5,
+              fill = "#97a6c4"),
+  labs(x = NULL,
+       y = ""
+       ),
+  theme_classic(),
+  theme(axis.text.x = element_text(size = 9),
+        axis.text.y = element_text(size = 9),
+        axis.title.y = element_text(size = 2),
+        plot.title = element_text(
+          size = 10,
+          face = "bold",
+          hjust = 0.5,
+          vjust = 0.1
+    )
+        )
+)
+
+## 50-degC Plot 
+temp_scaled <- temp_scaled_pfu %>%
+  filter(target_temp == 50)
+
+p1 <- ggplot(data = MCMC_preds_ge %>%
+  filter(cond == "pfu-50-pbs")
+  ) +
+  pfu_theme +
+  geom_line(aes(x = time, y = m), 
+            linewidth = 0.8,
+            color = "darkblue") +
+  geom_point(data = d_pbs_pfu %>%
+  filter(cond == "pfu-50-pbs"),
+      aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+      scale_x_continuous(limits = c(0, 15),
+                     breaks = seq(0, 15, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled,
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 6),
+                     breaks = seq(0, 6, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ . / 6 * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+
+## 55-degC Plot
+temp_scaled <- temp_scaled_pfu %>%
+  filter(target_temp == 55)
+
+p2 <- ggplot(data = MCMC_preds_ge %>%
+  filter(cond == "pfu-55-pbs")
+  ) +
+  pfu_theme +
+  geom_line(aes(x = time, y = m),
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  geom_point(data = d_pbs_pfu %>%
+  filter(cond == "pfu-55-pbs"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+    scale_x_continuous(limits = c(0, 15),
+                     breaks = seq(0, 15, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled,
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 6),
+                     breaks = seq(0, 6, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ . / 6 * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+         
+## 60-degC Plot 
+temp_scaled <- temp_scaled_pfu %>%
+  filter(target_temp == 60)
+
+p3 <- ggplot(data = MCMC_preds_ge %>%
+  filter(cond == "pfu-60-pbs")
+  ) +
+  pfu_theme +
+  geom_line(data = temp_scaled,
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  geom_point(data = d_pbs_pfu %>%
+  filter(cond == "pfu-60-pbs"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  geom_line(aes(x = time, y = m),
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  scale_x_continuous(limits = c(0, 5),
+                     breaks = seq(0, 5, by = 1)
+                     ) +
+  scale_y_continuous(limits = c(0, 6),
+                     breaks = seq(0, 6, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ . / 6 * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+
+## Combine PFU plots
+p_pfu <- ggpubr::ggarrange(p1, p2, p3,
+          ncol = 3,
+          widths = c(1, 1, 1),
+          heights = c(1, 1, 1)
+          )
+
+p_pfu <- annotate_figure(p_pfu,
+                left = text_grob(expression(Log[10] ~ "PFU/mL"), 
+                                  rot = 90, 
+                                  vjust = 0.9, 
+                                  hjust = 0.5, 
+                                  size = 12, 
+                                  face = "bold", 
+                                  color = "black"))
+```
+
+### PCR Plots
+
+```{r pcr_plot_pbs}
+## Scaling Temp df
+temp_scaled_pcr <- df_comeup_avg %>%
+  filter(matrix == "pbs") %>%
+   mutate(scal_sample = (avg_sample - 20) / (60 - 20) * (10 - 4) + 4)
+
+pcr_theme <- list(
+  geom_hline(data = df_lod, 
+             aes(yintercept = lod[2]), 
+                   linetype = "dotted", linewidth = .6,
+                   color = "gray50"),
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4",
+              color = "darkblue",
+              linewidth = 0.8
+              ),
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ),
+  labs(x = NULL,
+       y = NULL
+       ),
+  theme_classic(),
+  theme(axis.text.x = element_text(size = 9),
+        axis.text.y = element_text(size = 9),
+        plot.title = element_text(
+          size = 12,
+          face = "bold",
+          hjust = 0.5
+    )
+        )
+)
+
+## 50-degC Plot 
+temp_scaled <- temp_scaled_pcr %>%
+  filter(target_temp == 50)
+
+p4 <- ggplot(data = df_dyn %>%
+  filter(matrix == "pbs",
+         assay == "pcr",
+         target_temp == 50)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+              linewidth = 0.8,
+              color = "darkblue"
+  ) +
+  geom_point(aes(x = time, y = logN),
+             shape = 1,
+             size = 1.5,
+             color = "black"
+  ) +
+  scale_x_continuous(limits = c(0, 15),
+                     breaks = seq(0, 15, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "pbs",
+                     target_temp == 50),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 10),
+                     breaks = seq(4, 10, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ (. - 4) / (10 - 4) * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+
+
+## 55-degC Plot 
+temp_scaled <- temp_scaled_pcr %>%
+  filter(target_temp == 55)
+
+p5 <- ggplot(data = df_dyn %>%
+  filter(matrix == "pbs",
+         assay == "pcr",
+         target_temp == 55)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+              linewidth = 0.8,
+              color = "darkblue"
+  ) +
+  geom_point(aes(x = time, y = logN),
+             shape = 1,
+             size = 1.5,
+             color = "black"
+  ) +
+  scale_x_continuous(limits = c(0, 15),
+                     breaks = seq(0, 15, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "pbs",
+                     target_temp == 55),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 10),
+                     breaks = seq(4, 10, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ (. - 4) / (10 - 4) * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+
+## 60-degC Plot 
+temp_scaled <- temp_scaled_pcr %>%
+  filter(target_temp == 60)
+
+p6 <- ggplot(data = df_dyn %>%
+  filter(matrix == "pbs",
+         assay == "pcr",
+         target_temp == 60)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+              linewidth = 0.8,
+              color = "darkblue"
+  ) +
+  geom_point(aes(x = time, y = logN),
+             shape = 1,
+             size = 1.5,
+             color = "black"
+  ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "pbs",
+                     target_temp == 60),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 10),
+                     breaks = seq(4, 10, by = 1),
+                     sec.axis = sec_axis(
+                       transform = ~ (. - 4) / (10 - 4) * (60 - 20) + 20,
+                       breaks = seq(20, 60, by = 10))
+  )
+
+# Combine PCR plots
+p_pcr <- ggpubr::ggarrange(p4, p5, p6,
+          ncol = 3,
+          widths = c(1, 1, 1),
+          heights = c(1, 1, 1)
+          )
+
+p_pcr <- annotate_figure(p_pcr,
+                left = text_grob(expression(Log[10] ~ "GC/mL"), 
+                                  rot = 90, 
+                                  vjust = 0.9, 
+                                  hjust = 0.3, 
+                                  size = 12,
+                                  color = "black")
+                )
+```
+
+### Combine PFU and PCR plots
+
+```{r combined_plots_pbs}
+## Combine PFU and PCR plots
+p_comb <- ggpubr::ggarrange(p_pfu, p_pcr, nrow = 2)
+
+p_comb <- annotate_figure(
+  p_comb,
+  bottom = text_grob("Time (min)", size = 12, color = "black"),
+  right = text_grob("Temperature (°C)", rot = -90, size = 12, color = "black")
+)
+
+p_comb <- p_comb +
+  theme(
+    plot.margin = margin(t = 30, r = 10, b = 10, l = 10),
+    plot.background = element_rect(fill = "white", colour = NA)
+  )
+
+p_final <- ggdraw(p_comb) +
+  draw_label("50°C", x = 0.21, y = 0.9,
+             fontface = "plain", size = 11) +
+  draw_label("55°C", x = 0.50, y = 0.9,
+             fontface = "plain", size = 11) +
+  draw_label("60°C", x = 0.79, y = 0.9,
+             fontface = "plain", size = 11) +
+  theme(
+    plot.background = element_rect(fill = "white", colour = NA)
+  )
+
+p_final
+
+ggsave(
+  file = here("Obj2", "Results", "Fig_2_PBS_PFU_PCR_plot_w_temp.tiff"),
+  plot = p_final,
+  width = 8, height = 4.5, units = "in", dpi = 400
+)
+
+
+rm (fit_p_ge, plots_ge, known_ge, guess_ge, 
+    MCMC_preds_ge, make_interv_ge,
+    df_resid_ge, fitstats_ge, rmse_ge, aic_ge, aicc_ge,
+    pars_ci_ge, df_ci_ge)
+```
+
+## Other Models
+
+These models were ran to get the RMSE, AIC, and AICc values to compare the best fit model
+
+### Log-linear (Bigelow)
+
+```{r biglow_glob_fit_pbs}
+
+#| warning: false
+
+d_pbs_pfu <- readRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+
+model_name_b <- "Bigelow"
+known_b <- c(temp_ref = 57)
+guess_b <- c(D_R = 5, z = 5, logN0 = 6)
+
+set.seed(7938)
+my_model_b <- global_fit_other(d_pbs_pfu, guess_b, known_b, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, logN0 = 5),
+                       upper = c(D_R = 10, z = 15, logN0 = 7))
+
+plot(my_model_b)  # check convergence
+
+summary(my_model_b)
+
+apply(my_model_b$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S2.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_b)
+dev.off()
+```
+
+```{r biglow_data_fit_pbs}
+
+#| warning: false
+
+fit_p_b <- my_model_b$bestpar
+
+fit_p_b[["N0"]] <- 10^fit_p_b[["logN0"]]
+
+d_pbs_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Bigelow", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_b, known_b), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_pbs_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r biglow_co_pbs}
+
+#| warning: false
+
+make_interv_b <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_pbs_pfu %>%
+    split(.$cond) %>%
+    map(.,
+        ~ predict_inactivation("Bigelow", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_b), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(., ~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_b <- my_model_b$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(make_interv_b) %>%
+  imap_dfr(~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+#MCMC_preds %>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+# geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-fit
+
+```{r biglow_gof_pbs}
+
+#| warning: false
+
+## Residual Analysis
+# Residuals using best-fit parameters
+df_resid_b <- compute_residuals(
+  data = d_pbs_pfu,
+  model_name = "Bigelow",
+  bestpar = my_model_b$bestpar,
+  known_pars = known_b
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_b$res,
+     ylab = "Residuals", main = "Residuals vs Index (Bigelow)")
+abline(h = 0, col = "red", lty = 2)
+
+# Overall RMSE, AIC, AICc
+fitstats_b <- compute_fitstats(df_resid_b, k = length(my_model_b$bestpar))
+rmse_b <- fitstats_b$RMSE
+aic_b <- fitstats_b$AIC
+aicc_b <- fitstats_b$AICc
+
+# Parameter uncertainty
+pars_samples_b <- my_model_b$pars
+
+pars_ci_b <- apply(pars_samples_b, 2, function(x)
+  quantile(x, probs = c(0.025, 0.975)))
+df_ci_b <- as.data.frame(t(pars_ci_b))
+colnames(df_ci_b) <- c("2.5%", "97.5%")
+
+df_ci_b$Best <- my_model_b$bestpar[rownames(df_ci_b)]
+df_ci_b <- df_ci_b[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_b
+aic_b
+aicc_b
+df_ci_b
+
+rm (fit_p_b, known_b, guess_b, 
+    MCMC_preds_b, make_interv_b,
+    df_resid_b, fitstats_b, rmse_b, aic_b, aicc_b,
+    pars_ci_b, df_ci_b)
+```
+
+### Peleg-Weibull
+
+```{r pelwb_glob_fit_pbs}
+
+#| warning: false
+
+d_pbs_pfu <- readRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+
+model_name <- "Peleg"
+known_pe <- c()
+guess_pe <- c(k_b = 0.2, n = 0.2, temp_crit = 50, logN0 = 6)
+
+set.seed(7938)
+
+invisible(capture.output(
+  my_model_pe <- global_fit_pe(
+    d_pbs_pfu, guess_pe, known_pe, 
+    niter = 5000,
+    lower = c(k_b = .1, n = 0.1, temp_crit = 45, logN0 = 5),
+    upper = c(k_b = 20, n = 5, temp_crit = 65, logN0 = 7)
+),
+type = "output"
+))
+
+plot(my_model_pe)  # check convergence
+
+summary(my_model_pe)
+
+apply(my_model_pe$pars, 2, quantile, probs = c(0.025, 0.975))
+
+# Variance-covariance
+mod_pars <- my_model_pe$pars
+cor(mod_pars)
+mod_vcov <- cov(mod_pars)
+mod_vcov
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S3.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_pe)
+dev.off()
+```
+
+```{r pelwb_data_fit_pbs}
+
+#| warning: false
+
+fit_p_pe <- my_model_pe$bestpar
+
+fit_p_pe[["N0"]] <- 10^fit_p_pe[["logN0"]]
+
+d_pbs_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Peleg", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_pe, known_pe), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_pbs_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+
+```
+
+```{r pelwb_ci_pbs}
+
+#| warning: false
+
+make_interv_pe <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_pbs_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Peleg", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_pe), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_pe <- my_model_pe$pars %>%
+as_tibble() %>%
+sample_n(1000, replace = TRUE) %>%
+mutate(i = row_number()) %>%
+split(.$i) %>%
+{ 
+  invisible(capture.output(
+  out <- map(., make_interv_pe),
+  type = "output"
+  ))
+  out
+  } %>%
+  imap_dfr(~ dplyr::mutate(.x, i = .y)) %>%
+  summarize(
+   m = median(logN),
+   q2.5 = quantile(logN, 0.025),
+   q97.5 = quantile(logN, 0.975),
+   .by = c("cond", "time")
+  )
+
+#MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+
+```
+
+#### Goodness-of-fit
+
+```{r pelwb_gof_pbs}
+
+#| warning: false
+#| message: false
+
+## Residual Analysis
+# Residuals using best-fit parameters
+df_resid_pe <- compute_residuals(
+  data = d_pbs_pfu,
+  model_name = "Peleg",
+  bestpar = my_model_pe$bestpar,
+  known_pars = known_pe
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_pe$res,
+     ylab = "Residuals", main = "Residuals vs Index (Peleg–Weibull)")
+abline(h = 0, col = "red", lty = 2)
+
+# Overall RMSE, AIC, AICc
+fitstats_pe <- compute_fitstats(df_resid_pe, k = length(my_model_pe$bestpar))
+rmse_pe <- fitstats_pe$RMSE
+aic_pe <- fitstats_pe$AIC
+aicc_pe <- fitstats_pe$AICc
+
+# Parameter uncertainty
+pars_samples_pe <- my_model_pe$pars
+
+pars_ci_pe <- apply(pars_samples_pe, 2, function(x)
+  quantile(x, probs = c(0.025, 0.975)))
+df_ci_pe <- as.data.frame(t(pars_ci_pe))
+colnames(df_ci_pe) <- c("2.5%", "97.5%")
+
+df_ci_pe$Best <- my_model_pe$bestpar[rownames(df_ci_pe)]
+df_ci_pe <- df_ci_pe[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_pe
+aic_pe
+aicc_pe
+df_ci_pe
+
+rm (fit_p_pe, known_pe, guess_pe, 
+    MCMC_preds_pe, make_interv_pe,
+    df_resid_pe, fitstats_pe, rmse_pe, aic_pe, aicc_pe,
+    pars_ci_pe, df_ci_pe)
+```
+
+### Metselaar-Weibull
+
+```{r metwb_glob_fit_pbs}
+
+#| warning: false
+
+d_pbs_pfu <- readRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+
+model_name <- "Metselaar"
+known_me <- c(temp_ref = 57)
+guess_me <- c(D_R = 5, z = 5, p = 0.5, Delta = 5, logN0 = 6)
+
+set.seed(7938)
+
+my_model_me <- global_fit_other(d_pbs_pfu, guess_me, known_me, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, p = 0.1, Delta = 0, logN0 = 5),
+                       upper = c(D_R = 10, z = 15, p = 2, Delta = 20, logN0 = 7))
+
+plot(my_model_me)
+
+summary(my_model_me)
+apply(my_model_me$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S4.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_me)
+dev.off()
+```
+
+```{r metwb_data_fit_pbs}
+
+#| warning: false
+
+fit_p_me <- my_model_me$bestpar
+
+fit_p_me[["N0"]] <- 10^fit_p_me[["logN0"]]
+
+d_pbs_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Metselaar", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_me, known_me), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_pbs_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r metwb_ci_pbs}
+
+#| warning: false
+
+make_interv_me <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_pbs_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Metselaar", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_me), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_me <- my_model_me$pars %>%
+  as_tibble() %>% 
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_me
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-Fit
+
+```{r metwb_gof_pbs}
+
+#| warning: false
+
+## Residual Analysis
+# Residuals using best-fit parameters
+df_resid_me <- compute_residuals(
+  data       = d_pbs_pfu,
+  model_name = "Metselaar",
+  bestpar    = my_model_me$bestpar,
+  known_pars = known_me
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_me$res,
+     ylab = "Residuals", main = "Residuals vs Index (Metselaar–Weibull)")
+abline(h = 0, col = "red", lty = 2)
+
+# Overall RMSE, AIC, AICc
+fitstats_me <- compute_fitstats(df_resid_me, k = length(my_model_me$bestpar))
+rmse_me  <- fitstats_me$RMSE
+aic_me   <- fitstats_me$AIC
+aicc_me  <- fitstats_me$AICc
+
+# Parameter uncertainty
+pars_samples_me <- my_model_me$pars
+
+pars_ci_me <- apply(pars_samples_me, 2, function(x)
+  quantile(x, probs = c(0.025, 0.975)))
+df_ci_me <- as.data.frame(t(pars_ci_me))
+colnames(df_ci_me) <- c("2.5%", "97.5%")
+
+df_ci_me$Best <- my_model_me$bestpar[rownames(df_ci_me)]
+df_ci_me <- df_ci_me[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_me
+aic_me
+aicc_me
+df_ci_me
+
+rm (fit_p_me, known_me, guess_me, 
+    MCMC_preds_me, make_interv_me,
+    df_resid_me, fitstats_me, rmse_me, aic_me, aicc_me,
+    pars_ci_me, df_ci_me)
+```
+
+### Mafart-Weibull
+
+```{r mafwb_glob_fit_pbs}
+
+#| warning: false
+
+d_pbs_pfu <- readRDS(here("Obj2", "Data", "d_pbs_pfu.RDS"))
+
+model_name <- "Mafart"
+known_ma <- c(temp_ref = 57)
+guess_ma <- c(D_R = 5, z = 5, p = 0.5, delta_ref = 5, logN0 = 6)
+
+set.seed(7938)
+
+my_model_ma <- global_fit_other(d_pbs_pfu, guess_ma, known_ma, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, p = 0.1, delta_ref = 0, logN0 = 5),
+                       upper = c(D_R = 10, z = 15, p = 2, delta_ref = 20, logN0 = 7))
+
+plot(my_model_ma)  # Check convergence
+
+summary(my_model_ma)
+
+apply(my_model_ge$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S5.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_ma)
+dev.off()
+```
+
+```{r mafwb_data_fit_pbs}
+
+#| warning: false
+
+fit_p_ma <- my_model_ma$bestpar
+
+fit_p_ma[["N0"]] <- 10^fit_p_ma[["logN0"]]
+
+d_pbs_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Mafart", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_ma, known_ma), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_pbs_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r Cmafwei_ci_fit_pbs}
+
+#| warning: false
+
+make_interv_ma <- function(m) {
+  p <- unlist(m)
+  
+  d_pbs_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation(
+        "Mafart",
+        seq(0, max(.$time), length.out = 100),
+        c(p, known_ma),
+        .x)$simulation
+    ) %>%
+    compact() %>%  # drop NULLs if any
+    imap_dfr(~ dplyr::mutate(.x, cond = .y))
+}
+
+set.seed(7938)
+
+MCMC_preds_ma <- my_model_ma$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(make_interv_ma) %>%
+  imap_dfr(~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN),
+            q2.5 = quantile(logN, 0.025),
+            q97.5 = quantile(logN, 0.975),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-fit
+
+```{r mafwb_gof_pbs}
+
+#| warning: false
+
+## Residual Analysis
+# Residuals using best-fit parameters
+df_resid_ma <- compute_residuals(
+  data = d_pbs_pfu,
+  model_name = "Mafart",
+  bestpar = my_model_ma$bestpar,
+  known_pars = known_ma
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_ma$res,
+     ylab = "Residuals", main = "Residuals vs Index (Mafart–Weibull)")
+abline(h = 0, col = "red", lty = 2)
+
+# Overall RMSE, AIC, AICc
+fitstats_ma <- compute_fitstats(df_resid_ma, k = length(my_model_ma$bestpar))
+rmse_ma <- fitstats_ma$RMSE
+aic_ma <- fitstats_ma$AIC
+aicc_ma <- fitstats_ma$AICc
+
+# Parameter uncertainty
+pars_samples_ma <- my_model_ma$pars
+
+pars_ci_ma <- apply(pars_samples_ma, 2, function(x)
+  quantile(x, probs = c(0.025, 0.975)))
+df_ci_ma <- as.data.frame(t(pars_ci_ma))
+colnames(df_ci_ma) <- c("2.5%", "97.5%")
+
+df_ci_ma$Best <- my_model_ma$bestpar[rownames(df_ci_ma)]
+df_ci_ma <- df_ci_ma[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_ma
+aic_ma
+aicc_ma
+df_ci_ma
+
+rm (fit_p_ma, known_ma, guess_ma, 
+    MCMC_preds_ma, make_interv_ma,
+    df_resid_ma, fitstats_ma, rmse_ma, aic_ma, aicc_ma,
+    pars_ci_ma, df_ci_ma)
+```
+
+# DD - Running Global Fit (PCR vs PFU)
+
+## Filter data
+
+```{r filter_data_oys}
+## Set Conditions
+d <- readRDS (here("Obj2", "Data", "df_dyn_ed.RDS")) %>%
+  filter(matrix == "dd") %>%  # choose the media
+  mutate(cond = paste(assay, target_temp, matrix, sep = "-")) # define the condition
+
+## Average Temperature by Rep and Cond
+d %>%
+  filter(assay == "pfu") %>%  # choose the assay
+  group_by(cond, time) %>%
+  reframe(
+    temperature = mean(temperature, na.rm = TRUE),
+    logN = logN,
+    rep = rep,
+    .groups = "drop"
+    ) %>%
+  subset(select = -.groups) %>%
+  saveRDS(here("Obj2", "Data", "d_oys_pfu.RDS"))
+
+str (readRDS (here("Obj2", "Data", "d_oys_pfu.RDS")))
+```
+
+```{r call_oys_data}
+
+d_oys_pfu <- readRDS(here("Obj2", "Data", "d_oys_pfu.RDS"))
+```
+
+## Geeraerd - best fit
+
+```{r ge_glob_fit_dd}
+
+model_name <- "Geeraerd"
+known_ge_o <- c(temp_ref = 57, C_c0 = 1e-3)
+guess_ge_o <- c(D_R = 10, z = 10, logN0 = 3.6, logNmin = 2)
+
+set.seed(7938)
+
+my_model_ge_o <- global_fit(d_oys_pfu, guess_ge_o, known_ge_o, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, logN0 = 3, logNmin = 0),
+                       upper = c(D_R = 10, z = 15, logN0 = 6, logNmin = 3))
+
+plot(my_model_ge_o)
+
+summary(my_model_ge_o)
+
+apply(my_model_ge_o$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S6.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_ge_o)
+dev.off()
+```
+
+```{r ge_data_fit_dd}
+
+fit_p_ge_o <- my_model_ge_o$bestpar
+
+fit_p_ge_o[["N0"]] <- 10^fit_p_ge_o[["logN0"]]
+fit_p_ge_o[["N_min"]] <- 10^fit_p_ge_o[["logNmin"]]
+
+d_oys_pfu %>%
+  split(.$cond) %>%
+  map(~ predict_inactivation("Geeraerd", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_ge_o, known_ge_o), 
+                             .)
+  ) %>%
+  map(~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_oys_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r ge_ci_dd}
+make_interv_ge_o <- function(m) {
+  
+  p <- unlist(m)
+  p[["N_min"]] <- 10^p[["logNmin"]]
+  
+  d_oys_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Geeraerd", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_ge_o), 
+                               .)$simulation
+    ) %>%
+    imap_dfr( ~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_ge_o <- my_model_ge_o$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_ge_o
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN),
+            q2.5 = quantile(logN, 0.025),
+            q97.5 = quantile(logN, 0.975),
+            .by = c("cond", "time")
+            )
+
+ # MCMC_preds%>%
+ #  ggplot(aes(x = time)) +
+ #  geom_line(aes(y = m)) +
+ #  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+ #              alpha = .5) +
+ #  facet_wrap("cond", scales = "free_x") +
+ #  geom_point(aes(x = time, y = logN),
+ #             data = d)
+```
+
+### Goodness-of-fit
+
+```{r ge_gof_dd}
+## Residual Analysis
+df_resid_ge_o <- compute_residuals(
+  data = d_oys_pfu,
+  model_name = "Geeraerd",
+  bestpar = my_model_ge_o$bestpar,
+  known_pars = known_ge_o
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_ge_o$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+## Overall RMSE, AIC, AICc
+fitstats_ge_o <- compute_fitstats(df_resid_ge_o, k = length(my_model_ge_o$bestpar))
+rmse_ge_o <- fitstats_ge_o$RMSE
+aic_ge_o <- fitstats_ge_o$AIC
+aicc_ge_o <- fitstats_ge_o$AICc
+
+## Parameter uncertainty
+
+pars_samples_ge_o <- my_model_ge_o$pars
+
+pars_ci_ge_o <- apply(
+  pars_samples_ge_o, 2,
+  function(x) quantile(x, probs = c(0.025, 0.975), na.rm = TRUE)
+)
+
+df_ci_ge_o <- as.data.frame(t(pars_ci_ge_o))
+colnames(df_ci_ge_o) <- c("2.5%", "97.5%")
+
+df_ci_ge_o$Best <- my_model_ge_o$bestpar[rownames(df_ci_ge_o)]
+df_ci_ge_o <- df_ci_ge_o[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_ge_o
+aic_ge_o
+aicc_ge_o
+df_ci_ge_o
+```
+
+## Plots for Manuscript
+
+### PFU DD
+
+```{r pfu_plots_dd}
+## Scaling Temperature and Setting Up Theme
+
+temp_scaled_df <- readRDS (here("Obj2", "Data", "df_comeup_ave.RDS")) %>%
+  filter(matrix == "dd") %>%
+  mutate(scal_sample = (avg_sample - 0) / (70 - 0) * (5 - 0) + 0)
+
+pfu_theme <- list(
+  geom_hline(data = df_lod, 
+             aes(yintercept = lod[3]), 
+                   linetype = "dotted", linewidth = .6,
+                   color = "gray50"),
+  geom_ribbon(aes(x = time, 
+                  ymin = q2.5,
+                  ymax = q97.5),
+              alpha = .5,
+              fill = "#97a6c4"),
+  labs(x = NULL,
+       y = NULL
+       ),
+  theme_classic(),
+  theme(axis.text.x = element_text(size = 9),
+        axis.text.y = element_text(size = 9
+                                   ))
+)
+
+## 50-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 50)
+
+p1 <- ggplot(data = MCMC_preds_ge_o %>%
+  filter(cond == "pfu-50-dd")
+  ) +
+  pfu_theme +
+  geom_point(data = d_oys_pfu %>%
+  filter(cond == "pfu-50-dd"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  geom_line(aes(x = time, y = m), 
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 50),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 5),
+                     breaks = seq(0, 5, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ . / 5 * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 55-degC Plot
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 55)
+
+p2 <- ggplot(data = MCMC_preds_ge_o %>%
+  filter(cond == "pfu-55-dd")
+  ) +
+  pfu_theme +
+  geom_point(data = d_oys_pfu %>%
+  filter(cond == "pfu-55-dd"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  geom_line(aes(x = time, y = m), 
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 55),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 5),
+                     breaks = seq(0, 5, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ . / 5 * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+         
+## 60-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 60)
+
+p3 <- ggplot(data = MCMC_preds_ge_o %>%
+  filter(cond == "pfu-60-dd")
+  ) +
+  pfu_theme +
+  geom_point(data = d_oys_pfu %>%
+  filter(cond == "pfu-60-dd"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  geom_line(aes(x = time, y = m), 
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  scale_x_continuous(limits = c(0, 12),
+                     breaks = seq(0, 12, by = 2 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 60),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 5),
+                     breaks = seq(0, 5, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ . / 5 * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 63-degC Plot
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 63)
+
+p4 <- ggplot(data = MCMC_preds_ge_o %>%
+  filter(cond == "pfu-63-dd")
+  ) +
+  pfu_theme +
+  geom_point(data = d_oys_pfu %>%
+               filter(cond == "pfu-63-dd"), 
+             aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  geom_line(aes(x = time, y = m), 
+            linewidth = 0.8,
+            color = "darkblue"
+            ) +
+  scale_x_continuous(limits = c(0, 14),
+                     breaks = seq(0, 14, by = 2)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 63),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(0, 5),
+                     breaks = seq(0, 5, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ . / 5 * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+```
+
+Combine PFU Plots
+
+```{r Combine PFU Plots w/ temp - oys}
+## Combine PFU plots
+p_pfu <- ggpubr::ggarrange(p1, p2, p3, p4,
+          ncol = 4,
+          widths = c(1, 1, 1, 1),
+          heights = c(1, 1, 1, 1)
+          )
+
+p_pfu <- annotate_figure(p_pfu,
+                left = text_grob(expression(Log[10] ~ "PFU/g"), 
+                                  rot = 90, 
+                                  vjust = 0.9, 
+                                  hjust = 0.5, 
+                                  size = 12,
+                                  color = "black"),
+                 top = text_grob("TuV",
+                                hjust = 12.85,
+                                size = 12,
+                                face = "bold",
+                                color = "black")
+                )
+
+```
+
+### PCR Plots
+
+```{r PCR Plots w/ temp - oys}
+## Scaling Temperature and Setting Up Theme
+
+temp_scaled_df <- readRDS (here("Obj2", "Data", "df_comeup_ave.RDS")) %>%
+  filter(matrix == "dd") %>%
+  mutate(scal_sample = (avg_sample - 0) / (70 - 0) * (9 - 4) + 4)
+
+temp_scaled_df <- temp_scaled_df %>%
+  mutate(scal_sample = (avg_sample - 0) / (70 - 0) * (9 - 4) + 4)
+
+pcr_theme <- list( # Setting up theme
+  geom_hline(data = df_lod, 
+             aes(yintercept = lod[4]), 
+                   linetype = "dotted", linewidth = .6,
+                   color = "gray50"),
+  labs(x = NULL,
+       y = NULL
+       ),
+  theme_classic(),
+  theme(axis.text.x = element_text(size = 9),
+        axis.text.y = element_text(size = 9
+                                   ),
+        plot.title = element_text(
+          size = 12,
+          face = "bold",
+          hjust = 0.5
+    )
+        )
+)
+
+## 50-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 50)
+
+p1 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "tv",
+         target_temp == 50)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 50),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 9),
+                     breaks = seq(4, 9, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 4) / (9 - 4) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 55-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 55)
+
+p2 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "tv",
+         target_temp == 55)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 55),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 9),
+                     breaks = seq(4, 9, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 4) / (9 - 4) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 60-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 60)
+
+p3 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "tv",
+         target_temp == 60)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 12),
+                     breaks = seq(0, 12, by = 2)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 60),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 9),
+                     breaks = seq(4, 9, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 4) / (9 - 4) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 63-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 63)
+
+p4 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "tv",
+         target_temp == 63)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 14),
+                     breaks = seq(0, 14, by = 2)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 63),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(4, 9),
+                     breaks = seq(4, 9, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 4) / (9 - 4) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+```
+
+### Combine TV PCR Plots
+
+```{r}
+## Combine TV PCR plots
+p_tvpcr <- ggpubr::ggarrange(p1, p2, p3, p4,
+          ncol = 4,
+          widths = c(1, 1, 1, 1),
+          heights = c(1, 1, 1, 1)
+          )
+
+p_tvpcr <- annotate_figure(p_tvpcr,
+                left = text_grob(expression(Log[10] ~ "GC/g"), 
+                                  rot = 90, 
+                                  vjust = 0.9, 
+                                  hjust = 0.3, 
+                                  size = 12,
+                                  color = "black"),
+                top = text_grob("TuV",
+                                hjust = 12.85,
+                                size = 12,
+                                face = "bold",
+                                color = "black")
+                )
+
+```
+
+PCR NV Plots
+
+```{r}
+## Scaling Temperature and Setting Up Theme
+
+temp_scaled_df <- df_comeup_avg %>% # Scaling temperature
+  filter(matrix == "dd") %>%
+  mutate(scal_sample = (avg_sample - 0) / (70 - 0) * (7 - 2) + 2)
+
+pcr_theme <- list(
+  geom_hline(data = df_lod, 
+             aes(yintercept = lod[5]), 
+                   linetype = "dotted", linewidth = .6,
+                   color = "gray50"),
+  labs(x = NULL,
+       y = NULL
+       ),
+  theme_classic(),
+  theme(axis.text.x = element_text(size = 9),
+        axis.text.y = element_text(size = 9
+                                   ),
+        plot.title = element_text(
+          size = 12,
+          face = "bold",
+          hjust = 0.5
+    )
+        )
+)
+
+## 50-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 50)
+
+p1 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "nv",
+         target_temp == 50)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3)
+                     ) +
+  theme(axis.text.y = element_text(color = "black")
+        ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 50),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(2, 7),
+                     breaks = seq(2, 7, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 2) / (7 - 2) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 55-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 55)
+
+p2 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "nv",
+         target_temp == 55)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 18),
+                     breaks = seq(0, 18, by = 3 )
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 55),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(2, 7),
+                     breaks = seq(2, 7, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 2) / (7 - 2) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 60-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 60)
+
+p3 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "nv",
+         target_temp == 60)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 12),
+                     breaks = seq(0, 12, by = 2)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 60),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(2, 7),
+                     breaks = seq(2, 7, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 2) / (7 - 2) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+
+## 63-degC Plot 
+temp_scaled <- temp_scaled_df %>%
+  filter(matrix == "dd",
+         target_temp == 63)
+
+p4 <- ggplot(data = df_dyn %>%
+  filter(matrix == "dd",
+         assay == "pcr",
+         target == "nv",
+         target_temp == 63)
+  ) +
+  pcr_theme +
+  geom_smooth(aes(x = time, y = logN),
+              method = "lm",
+              se = TRUE,
+              fill = "#97a6c4", 
+            linewidth = 0.8,
+            color = "darkblue"
+              ) +
+  geom_point(aes(x = time, y = logN),
+      shape = 1,
+      size = 1.5,
+      color = "black"
+             ) +
+  scale_x_continuous(limits = c(0, 12),
+                     breaks = seq(0, 12, by = 2)
+                     ) +
+  geom_line(data = temp_scaled %>%
+              filter(matrix == "dd",
+                     target_temp == 63),
+            aes(x = time, y = scal_sample),
+            linetype = "longdash",
+            color = "gray40"
+            ) +
+  scale_y_continuous(limits = c(2, 7),
+                     breaks = seq(2, 7, by = 1),
+                     sec.axis = sec_axis(
+                       trans = ~ (. - 2) / (7 - 2) * (70 - 0) + 0,
+                       breaks = seq(0, 70, by = 10))
+  )
+```
+
+### Combine NV PCR Plots
+
+```{r}
+## Combine NV PCR plots
+p_nvpcr <- ggpubr::ggarrange(p1, p2, p3, p4,
+          ncol = 4,
+          widths = c(1, 1, 1, 1),
+          heights = c(1, 1, 1, 1)
+          )
+
+p_nvpcr <- annotate_figure(p_nvpcr,
+                left = text_grob(expression(Log[10] ~ "GC/g"), 
+                                  rot = 90, 
+                                  vjust = 0.9, 
+                                  hjust = 0.3, 
+                                  size = 12,
+                                  color = "black"),
+                top = text_grob("HuNoV",
+                                hjust = 7,
+                                size = 12,
+                                face = "bold",
+                                color = "black")
+                )
+
+
+```
+
+### Combine All Plots
+
+```{r}
+## Combine PFU and PCR plots
+p_comb <- ggpubr::ggarrange(p_pfu, p_tvpcr, p_nvpcr,
+                    nrow = 3)
+
+p_comb <- annotate_figure(p_comb,
+                          bottom = text_grob("Time (min)",
+                                   size = 12,
+                                  color = "black"),
+                          right = text_grob("Temperature (°C)",
+                                  rot = -90,
+                          size = 12,
+                          color = "black")
+                          )
+p_comb <- p_comb +
+  theme(
+    plot.margin     = margin(t = 30, r = 10, b = 10, l = 10),
+    plot.background = element_rect(fill = "white", colour = NA)
+  )   
+
+p_final <- ggdraw(p_comb) +
+ # draw_label("Target temperature", x = 0.5, y = 0.97,
+ #            fontface = "plain", size = 12) +
+  draw_label("50°C", x = 0.15, y = 0.92, fontface = "plain", size = 11) +
+  draw_label("55°C", x = 0.385, y = 0.92, fontface = "plain", size = 11) +
+  draw_label("60°C", x = 0.615, y = 0.92, fontface = "plain", size = 11) +
+  draw_label("63°C", x = 0.84, y = 0.92, fontface = "plain", size = 11) +
+  theme(plot.background = element_rect(fill = "white", colour = NA))
+
+p_final
+
+ggsave(file = here("Obj2", "Results", "Fig_3_dd_PFU_PCR_plot.tiff"),
+                   plot = p_final,
+                   width = 8, height = 5.8, units = "in", dpi = 400)
+```
+
+## Other Models
+
+### Log10-Linear (Bigelow)
+
+```{r biglow_glob_fit_dd}
+
+model_name <- "Bigelow"
+known_b_o <- c(temp_ref = 57)
+guess_b_o <- c(D_R = 12, z = 8, logN0 = 3.6)
+
+set.seed(7938)
+
+my_model_b_o <- global_fit_other(d_oys_pfu, guess_b_o, known_b_o, 
+                       niter = 5000,
+                       lower = c(D_R = 0.1, z = 0.1, logN0 = 3),
+                       upper = c(D_R = 20, z = 15, logN0 = 6))
+
+plot(my_model_b_o)  # check convergence
+
+summary(my_model_b_o)
+
+apply(my_model_b_o$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S7.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_b_o)
+dev.off()
+```
+
+```{r biglow_data_fit_dd}
+fit_p_b_o <- my_model_b_o$bestpar
+
+fit_p_b_o[["N0"]] <- 10^fit_p_b_o[["logN0"]]
+
+d_oys_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Bigelow", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_b_o, known_b_o), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_oys_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r biglow_ci_dd}
+make_interv_b_o <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_oys_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Bigelow", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_b_o), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_b_o <- my_model_b_o$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_b_o
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+# geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodnesss-of-fit
+
+```{r biglow_gof_dd}
+## Residual Analysis
+df_resid_b_o <- compute_residuals(
+  data = d_oys_pfu,
+  model_name = "Bigelow",
+  bestpar = my_model_b_o$bestpar,
+  known_pars = known_b_o
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_b_o$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+## Overall RMSE, AIC, AICc
+fitstats_b_o <- compute_fitstats(df_resid_b_o, k = length(my_model_b_o$bestpar))
+rmse_b_o <- fitstats_b_o$RMSE
+aic_b_o <- fitstats_b_o$AIC
+aicc_b_o <- fitstats_b_o$AICc
+
+## Parameter uncertainty
+pars_samples_b_o <- my_model_b_o$pars
+
+pars_ci_b_o <- apply(
+  pars_samples_b_o, 2,
+  function(x) quantile(x, probs = c(0.025, 0.975), na.rm = TRUE)
+)
+
+df_ci_b_o <- as.data.frame(t(pars_ci_b_o))
+colnames(df_ci_b_o) <- c("2.5%", "97.5%")
+
+df_ci_b_o$Best <- my_model_b_o$bestpar[rownames(df_ci_b_o)]
+df_ci_b_o <- df_ci_b_o[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_b_o
+aic_b_o
+aicc_b_o
+df_ci_b_o
+```
+
+### Peleg-Weibull
+
+```{r pelgwb_glob_fit_dd}
+
+model_name <- "Peleg"
+known_pe_o <- c()
+guess_pe_o <- c(k_b = 0.5, n = 0.5, temp_crit = 50, logN0 = 3.6)
+
+set.seed(7938)
+
+invisible(capture.output(
+  my_model_pe_o <- global_fit_pe(
+    d_oys_pfu, guess_pe_o, known_pe_o, 
+    niter = 5000,
+    lower = c(k_b = .01, n = 0.1, temp_crit = 45, logN0 = 3),
+    upper = c(k_b = 5,  n = 2,   temp_crit = 65, logN0 = 6)
+  ),
+  type = "output"
+))
+
+plot(my_model_pe_o)  # check convergence
+
+summary(my_model_pe_o)
+
+apply(my_model_pe_o$pars, 2, quantile, probs = c(0.025, 0.975))
+# Variance-covariance
+mod_pars <- my_model_pe_o$pars
+cor(mod_pars)
+mod_vcov <- cov(mod_pars)
+mod_vcov
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S8.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_pe_o)
+dev.off()
+```
+
+```{r pelgwb_data_fit_dd}
+fit_p_pe_o <- my_model_pe_o$bestpar
+
+fit_p_pe_o[["N0"]] <- 10^fit_p_pe_o[["logN0"]]
+
+d_oys_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Peleg", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_pe_o, known_pe_o), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_oys_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r pelgwb_ci_dd}
+make_interv_pe_o <- function(m) {
+  
+  m <- m[, names(m) != "i", drop = FALSE]
+  p <- unlist(m)
+  
+  d_oys_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Peleg", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_pe_o), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_pe_o <- my_model_pe_o$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_pe_o
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-fit
+
+```{r pelgwb_gof_dd}
+## Residual Analysis
+
+df_resid_pe_o <- compute_residuals(
+  data       = d_oys_pfu,
+  model_name = "Peleg",
+  bestpar    = my_model_pe_o$bestpar,
+  known_pars = known_pe_o     # this is c() in your setup, but keep for consistency
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_pe_o$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+# Overall RMSE, AIC, AICc
+fitstats_pe_o <- compute_fitstats(df_resid_pe_o,
+                                  k = length(my_model_pe_o$bestpar))
+rmse_pe_o <- fitstats_pe_o$RMSE
+aic_pe_o  <- fitstats_pe_o$AIC
+aicc_pe_o <- fitstats_pe_o$AICc
+
+# Parameter uncertainty from MCMC
+pars_samples_pe_o <- my_model_pe_o$pars
+
+pars_ci_pe_o <- apply(
+  pars_samples_pe_o, 2,
+  function(x) quantile(x, probs = c(0.025, 0.975), na.rm = TRUE)
+)
+
+df_ci_pe_o <- as.data.frame(t(pars_ci_pe_o))
+colnames(df_ci_pe_o) <- c("2.5%", "97.5%")
+
+df_ci_pe_o$Best <- my_model_pe_o$bestpar[rownames(df_ci_pe_o)]
+df_ci_pe_o <- df_ci_pe_o[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_pe_o
+aic_pe_o
+aicc_pe_o
+df_ci_pe_o
+```
+
+### Metselaar-Weibull
+
+```{r metwb_glob_fit_dd}
+
+model_name <- "Metselaar"
+known_me_o <- c(temp_ref = 57)
+guess_me_o <- c(D_R = 10, z = 10, p = 0.5, Delta = 10, logN0 = 3.6)
+
+set.seed(7938)
+
+my_model_me_o <- global_fit_other(d_oys_pfu, guess_me_o, known_me_o, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, p = 0.1, Delta = 0, logN0 = 3),
+                       upper = c(D_R = 20, z = 20, p = 2, Delta = 20, logN0 = 6))
+
+plot(my_model_me_o)  # Check convergence
+
+summary(my_model_me_o)
+
+apply(my_model_me_o$pars, 2, quantile, probs = c(0.025, 0.975))
+
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S9.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_me_o)
+dev.off()
+```
+
+```{r metwb_data_fit_dd}
+
+fit_p_me_o <- my_model_me_o$bestpar
+
+fit_p_me_o[["N0"]] <- 10^fit_p_me_o[["logN0"]]
+
+d_oys_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Metselaar", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_me_o, known_me_o), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_oys_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r metwb_ci_dd}
+make_interv_me_o <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_oys_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Metselaar", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_me_o), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_me_o <- my_model_me_o$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_me_o
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-fit
+
+```{r metwb_gof_dd}
+## Residual Analysis
+df_resid_me_o <- compute_residuals(
+  data       = d_oys_pfu,
+  model_name = "Metselaar",
+  bestpar    = my_model_me_o$bestpar,
+  known_pars = known_me_o
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_me_o$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+## Overall RMSE, AIC, AICc
+fitstats_me_o <- compute_fitstats(df_resid_me_o, k = length(my_model_me_o$bestpar))
+rmse_me_o <- fitstats_me_o$RMSE
+aic_me_o <- fitstats_me_o$AIC
+aicc_me_o <- fitstats_me_o$AICc
+
+## Parameter uncertainty
+pars_samples_me_o <- my_model_me_o$pars
+
+pars_ci_me_o <- apply(
+  pars_samples_me_o, 2,
+  function(x) quantile(x, probs = c(0.025, 0.975), na.rm = TRUE)
+)
+
+df_ci_me_o <- as.data.frame(t(pars_ci_me_o))
+colnames(df_ci_me_o) <- c("2.5%", "97.5%")
+
+df_ci_me_o$Best <- my_model_me_o$bestpar[rownames(df_ci_me_o)]
+df_ci_me_o <- df_ci_me_o[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_me_o
+aic_me_o
+aicc_me_o
+df_ci_me_o
+```
+
+### Mafart-Weibull
+
+```{r mafwb_glob_fit_dd}
+model_name <- "Mafart"
+known_ma_o <- c(temp_ref = 57)
+guess_ma_o <- c(D_R = 10, z = 10, p = 0.5, delta_ref = 10, logN0 = 3.6)
+
+set.seed(7938)
+
+my_model_ma_o <- global_fit_other(d_oys_pfu, guess_ma_o, known_ma_o, 
+                       niter = 5000,
+                       lower = c(D_R = .1, z = 2, p = 0.1, delta_ref = 0, logN0 = 3),
+                       upper = c(D_R = 10, z = 15, p = 2, delta_ref = 20, logN0 = 6))
+
+plot(my_model_ma_o)  # Check convergence
+
+summary(my_model_ma_o)
+
+apply(my_model_ma_o$pars, 2, quantile, probs = c(0.025, 0.975))
+```
+
+```{r}
+#| echo: false
+#| message: false
+#| warning: false
+
+png("Fig_S10.png", width = 7, height = 7, units = "in", res = 300)
+plot(my_model_ma_o)
+dev.off()
+```
+
+```{r mafwb_data_fit_dd}
+fit_p_ma_o <- my_model_ma_o$bestpar
+
+fit_p_ma_o[["N0"]] <- 10^fit_p_ma_o[["logN0"]]
+
+d_oys_pfu %>%
+  split(.$cond) %>%
+  map(.,
+      ~ predict_inactivation("Mafart", 
+                             seq(0, max(.$time), length = 100),
+                             c(fit_p_ma_o, known_ma_o), 
+                             .)
+  ) %>%
+  map(., ~ plot(., plot_temp = TRUE, ylims = c(0, 6.5))) %>%
+  imap(.,
+       ~ .x + geom_point(aes(x = time, y = logN),
+                         data = d_oys_pfu %>% filter(cond == .y))
+  ) %>%
+  plot_grid(plotlist = .)
+```
+
+```{r mafwb_ci_dd}
+make_interv_ma_o <- function(m) {
+  
+  p <- unlist(m)
+  
+  d_oys_pfu %>%
+    split(.$cond) %>%
+    map(~ predict_inactivation("Mafart", 
+                               seq(0, max(.$time), length = 100),
+                               c(p, known_ma_o), 
+                               .)$simulation
+    ) %>%
+    imap_dfr(~ mutate(.x, cond = .y))
+  
+}
+
+set.seed(7938)
+
+MCMC_preds_ma_o <- my_model_ma_o$pars %>%
+  as_tibble() %>%
+  sample_n(1000, replace = TRUE) %>%
+  mutate(i = row_number()) %>%
+  split(.$i) %>%
+  map(.,
+      make_interv_ma_o
+      ) %>%
+  imap_dfr(., ~ mutate(.x, i = .y)) %>%
+  summarize(m = median(logN, na.rm = TRUE),
+            q2.5 = quantile(logN, 0.025, na.rm = TRUE),
+            q97.5 = quantile(logN, 0.975, na.rm = TRUE),
+            .by = c("cond", "time")
+            )
+
+# MCMC_preds%>%
+#  ggplot(aes(x = time)) +
+#  geom_line(aes(y = m)) +
+#  geom_ribbon(aes(ymin = q2.5, ymax = q97.5),
+#              alpha = .5) +
+#  facet_wrap("cond", scales = "free_x") +
+#  geom_point(aes(x = time, y = logN),
+#             data = d)
+```
+
+#### Goodness-of-fit
+
+```{r mafwb_gof_dd}
+## Residual Analysis
+df_resid_ma_o <- compute_residuals(
+  data       = d_oys_pfu,
+  model_name = "Mafart",
+  bestpar    = my_model_ma_o$bestpar,
+  known_pars = known_ma_o
+)
+
+# Residual plot
+par(mfrow = c(1, 1))
+plot(df_resid_ma_o$res,
+     ylab = "Residuals", main = "Residuals vs Index")
+abline(h = 0, col = "red", lty = 2)
+
+## Overall RMSE, AIC, AICc
+fitstats_ma_o <- compute_fitstats(df_resid_ma_o, k = length(my_model_ma_o$bestpar))
+rmse_ma_o  <- fitstats_ma_o$RMSE
+aic_ma_o   <- fitstats_ma_o$AIC
+aicc_ma_o  <- fitstats_ma_o$AICc
+
+## Parameter uncertainty
+pars_samples_ma_o <- my_model_ma_o$pars
+
+pars_ci_ma_o <- apply(
+  pars_samples_ma_o, 2,
+  function(x) quantile(x, probs = c(0.025, 0.975), na.rm = TRUE)
+)
+
+df_ci_ma_o <- as.data.frame(t(pars_ci_ma_o))
+colnames(df_ci_ma_o) <- c("2.5%", "97.5%")
+
+df_ci_ma_o$Best <- my_model_ma_o$bestpar[rownames(df_ci_ma_o)]
+df_ci_ma_o <- df_ci_ma_o[, c("Best", "2.5%", "97.5%")]
+
+## Outputs
+rmse_ma_o
+aic_ma_o
+aicc_ma_o
+df_ci_ma_o
+```

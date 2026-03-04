@@ -1,31 +1,25 @@
-# NoV-thermal-oyster-digestive-tissue
+# Kinetic modeling of norovirus inactivation in Eastern oyster (_Crassostrea virginica_) digestive diverticula during dynamic heat treatment
 
 This repository contains the data, statistical analyses, and modeling workflows supporting the study on dynamic thermal inactivation of human norovirus and Tulane virus in oyster digestive diverticula. This work is licensed under the Creative Commons CC BY 4.0 License.
 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 ## 📁 Zenodo repository
-[![DOI](https://doi.org/10.5281/zenodo.15609797)](https://doi.org/10.5281/zenodo.15609797) 
+[https://doi.org/10.5281/zenodo.15609797](https://doi.org/10.5281/zenodo.15609797) 
 
 ## 📁 Related publication
 - Manuscript currently under peer review.
 
 ## 📂 Repository Structure
 /data       Processed data files  
-/scripts    R scripts used for modeling and plotting as well
-
-## 📁 Scripts and Output
-
-- `NoV-thermal-oyster-digestive-tissue.pdf`: Rendered R scripts and statistical outputs supporting this research.
+/scripts    R scripts used for modeling and plotting along with the rendered file.
 
 ## 📊 Data Files
-
 - `df_comeup.RDS`: Heat-temperature profiles for each matrix.
 - `df_comeup_avg.RDS`: Heat-temperature profiles for each matrix (averaged values).
 - `df_dyn_ed.RDS`: Virus challenge study data.
 
 ## 📊 Data Structure
-
 | Column Name|Type|Description 
 |------------|----|-----------
 |`rep`|Numerical|replicates|

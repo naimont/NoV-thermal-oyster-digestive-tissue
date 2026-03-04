@@ -34,7 +34,7 @@ This repository contains the data, statistical analyses, and modeling workflows 
 |`avg_sample`|Numerical|Average value
 |`se_sample`|Numerical|Standard error value
 
-## 🧾 Categorical Variables Levels
+## 📊 Categorical Variables Levels
 |Category|Levels| Description| Unit
 |----|-----------|------------|----
 |`matrix`|`dd`|Oyster digestive diverticula|-|

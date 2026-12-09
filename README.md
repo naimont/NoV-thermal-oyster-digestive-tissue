@@ -8,7 +8,7 @@ This repository contains the data, statistical analyses, and modeling workflows 
 [https://doi.org/10.5281/zenodo.15609797](https://doi.org/10.5281/zenodo.15609797) 
 
 ## 📁 Related publication
-- Manuscript currently under peer review.
+- Dicker, S., Garre Pérez, A., Wu, W., Mirmahdi, R. S., Modeste, A. E., Saez Montoya, K. J., MacIntosh, A. J., Havelaar, A. H., & Montazeri, N. (2026). Kinetic modeling of norovirus inactivation in Eastern oyster (*Crassostrea virginica*) digestive diverticula during non-isothermal heat treatment. Microbial Risk Analysis. Available online December 5, 2026. https://www.sciencedirect.com/science/article/pii/S235235222600040X.
 
 ## 📂 Repository Structure
 /data       Processed data files  
